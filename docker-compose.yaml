@@ -1,0 +1,95 @@
+configs:
+  tailscale-ts-serve-config:
+    file: ./ts-config/nextflux.json
+
+networks:
+  backend:
+    external: false
+
+volumes:
+  miniflux-db:
+
+services:
+  tailscale:
+    container_name: tailscale-nextflux
+    image: tailscale/tailscale:latest
+    restart: unless-stopped
+    privileged: true
+    networks:
+      - backend
+    configs:
+      - source: tailscale-ts-serve-config
+        target: /config/nextflux.json
+    environment:
+      - TS_HOSTNAME=nextflux
+      - TS_STATE_DIR=/client/data
+      - TS_AUTH_ONCE=true
+      - TS_USERSPACE=true
+      - TS_SERVE_CONFIG=/config/nextflux.json
+      - TS_ACCEPT_DNS=false
+      - TS_AUTHKEY=${TS_AUTHKEY}
+      - TS_LOCAL_ADDR_PORT=127.0.0.1:41234
+      - TS_ENABLE_HEALTH_CHECK=true
+    volumes:
+      - ./ts-state:/client/data
+      - ./ts-config:/config
+    cap_add:
+      - NET_ADMIN # Probably not needed when ts is in userspace mode
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:41234/healthz"] # Check Tailscale has a Tailnet IP and is operational
+      interval: 1m # How often to perform the check
+      timeout: 10s # Time to wait for the check to succeed
+      retries: 3 # Number of retries before marking as unhealthy
+      start_period: 10s # Time to wait before starting health checks
+
+  miniflux:
+    image: miniflux/miniflux:latest
+    container_name: miniflux
+    networks:
+      - backend
+    depends_on:
+      db:
+        condition: service_healthy
+      tailscale:
+        condition: service_healthy
+    environment:
+      - DATABASE_URL=postgres://miniflux:secret@db/miniflux?sslmode=disable
+      - RUN_MIGRATIONS=1
+      - CREATE_ADMIN=1
+      - DISABLE_HSTS=1
+      - ADMIN_USERNAME=${MINIFLUX_USERNAME}
+      - ADMIN_PASSWORD=${MINIFLUX_PASSWORD}
+    healthcheck:
+      test: ["CMD", "/usr/bin/miniflux", "-healthcheck", "auto"]
+    restart: unless-stopped
+
+  db:
+    image: postgres:17-alpine
+    container_name: miniflux-db
+    networks:
+      - backend
+    depends_on:
+      tailscale:
+        condition: service_healthy
+    environment:
+      - POSTGRES_USER=miniflux
+      - POSTGRES_PASSWORD=secret
+      - POSTGRES_DB=miniflux
+    volumes:
+      - miniflux-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "miniflux"]
+      interval: 10s
+      start_period: 10s
+    restart: unless-stopped
+
+  nextflux:
+    image: electh/nextflux:latest
+    container_name: nextflux
+    network_mode: service:tailscale
+    depends_on:
+      miniflux:
+        condition: service_healthy
+      tailscale:
+        condition: service_healthy
+    restart: unless-stopped

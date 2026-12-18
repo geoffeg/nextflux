@@ -1,0 +1,26 @@
+{
+  "TCP": {
+    "80": {
+      "HTTP": true
+    },
+    "8080": {
+      "HTTP": true
+    }
+  },
+  "Web": {
+    "nextflux.replace-with-ts-domain:80": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://nextflux:3000"
+        }
+      }
+    },
+    "nextflux.replace-with-ts-domain:8080": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://miniflux:8080"
+        }
+      }
+    }
+  }
+}
